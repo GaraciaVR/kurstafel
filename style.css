@@ -20,8 +20,29 @@ header{flex:none;display:flex;justify-content:space-between;align-items:center;p
 .seg{display:flex;background:var(--shade)}
 .seg button{min-width:52px;height:48px;padding:0 15px;font-weight:600}
 #cur button{font-size:24px}
-.seg button.on,#candle.on{background:var(--ink);color:var(--ground)}
-#candle{margin-left:12px;width:60px;height:48px;background:var(--shade);display:flex;align-items:center;justify-content:center}
+.seg button.on,.tool.on{background:var(--ink);color:var(--ground)}
+.tool{margin-left:12px;width:60px;height:48px;background:var(--shade);display:flex;align-items:center;justify-content:center}
+[hidden]{display:none!important}
+#panel{position:fixed;top:0;right:0;bottom:0;left:0;z-index:2;background:rgba(0,0,0,.6);overflow:auto;-webkit-overflow-scrolling:touch}
+#sheet{width:560px;max-width:100%;margin:0 auto;padding:22px 28px 26px;background:var(--ink);color:#14201c}
+#sheet .row{display:flex;justify-content:space-between;align-items:center}
+#sheet h2{font-size:26px;font-weight:600}
+#pnow,#phint{margin:4px 0 14px;font-size:17px;color:#46554f}
+#phint{margin:12px 0;min-height:22px}
+#sheet .btn,#quick button{height:50px;padding:0 18px;font-weight:600;background:#d5dedb}
+#sheet .btn.main{background:#0c3f31;color:#f3f8f6;white-space:nowrap}
+#pinput{flex:1;min-width:0;height:50px;padding:0 14px;font:inherit;font-size:24px;border:2px solid #0c3f31;border-radius:0;background:#fff;color:#14201c;-webkit-appearance:none;-webkit-user-select:text;user-select:text}
+#quick{margin-top:10px}
+#quick button{width:24%;padding:0}
+#plist{list-style:none}
+#plist li{display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-top:1px solid #c4cfcb;font-size:19px}
+#pfav{display:flex;align-items:center;margin-top:12px;padding-top:16px;border-top:1px solid #c4cfcb}
+#pfav input{flex:none;width:28px;height:28px;margin-right:14px}
+#alarm{position:fixed;top:0;right:0;bottom:0;left:0;z-index:3;width:100%;height:100%;padding:24px;display:flex;flex-direction:column;align-items:center;justify-content:center;background:#ffd84a;color:#14201c}
+#atext{font-size:64px;font-size:8vw;line-height:1.15;font-weight:700;white-space:pre-line}
+#ahint{margin-top:28px;font-size:22px}
+#alarm.blink{animation:blink 1.4s steps(1) infinite}
+@keyframes blink{50%{background:#14201c;color:#ffd84a}}
 main{flex:1;min-height:0;display:flex;flex-direction:column}
 #pricebox{flex:1.9;min-height:0;display:flex;align-items:center;justify-content:center;overflow:hidden;padding:0 28px}
 #price{white-space:nowrap;line-height:.95;font-size:200px;font-variant-numeric:tabular-nums}
@@ -41,16 +62,16 @@ body.chart #range{display:flex}
 #coins button.on{background:var(--ink);color:var(--ground)}
 #coins button.on i{color:inherit}
 footer{flex:none;display:flex;justify-content:space-between;padding:6px 28px 8px;font-size:13px;color:var(--soft);background:var(--shade)}
-@media (max-width:900px){#name{display:none}}
+@media (max-width:900px){#name{display:none}#sym{font-size:60px}#chg{font-size:34px;margin-left:16px}}
 @media (max-width:700px){
  header,#sub{padding-left:14px;padding-right:14px}#pricebox{padding:0 14px}
  footer{padding-left:14px;padding-right:14px;font-size:12px}
- #title{flex-wrap:wrap}#sym{font-size:46px}#name{display:none}#chg{font-size:26px;margin-left:12px}
- .seg button{min-width:44px;height:44px;padding:0 9px;font-size:14px}#candle{width:50px;height:44px}
+ #title{flex-wrap:wrap}#sym{font-size:40px}#chg{font-size:24px;margin-left:0}
+ .seg button{min-width:44px;height:44px;padding:0 9px;font-size:14px}.tool{width:44px;height:44px;margin-left:5px}#sheet{padding:16px 14px 20px}
  #sub{flex-wrap:wrap;height:auto;min-height:52px}#other{font-size:20px}
  #range{margin-left:0}
  #coins button{width:25%;height:50px}#coins b{font-size:16px}#coins i{font-size:12px}
  body.chart #pricebox{height:84px}
 }
 @media (max-height:560px){#sym{font-size:44px}#chg{font-size:28px}#coins button{height:44px}#coins i{display:none}body.chart #pricebox{height:64px}header{padding-top:8px}}
-@media (prefers-reduced-motion:reduce){body{transition:none}}
+@media (prefers-reduced-motion:reduce){body{transition:none}#alarm.blink{animation:none}}

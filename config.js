@@ -6,6 +6,7 @@
 var KURSTAFEL = {
   startCoin: "BTC",
   startWaehrung: "eur",
+  wechselSekunden: 30,      // Tempo des automatischen Wechsels
   coins: [
     { kuerzel: "BTC",  name: "Bitcoin",     coingecko: "bitcoin",                 kraken: "BTC" },
     { kuerzel: "ETH",  name: "Ethereum",    coingecko: "ethereum",                kraken: "ETH" },

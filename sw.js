@@ -1,6 +1,6 @@
 /* Speichert die App auf dem Gerät. Neue Dateien werden geladen, wenn die Seite erreichbar ist;
    sonst (offline oder Repository privat, also Fehler 404) startet die gespeicherte Version. */
-var CACHE = "kurstafel-2";
+var CACHE = "kurstafel-3";
 var FILES = ["./", "index.html", "style.css", "config.js", "app.js", "manifest.json", "icon.png"];
 self.addEventListener("install", function (e) {
   e.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(FILES.map(function (f) { return new Request(f, { cache: "reload" }); })); }).then(function () { return self.skipWaiting(); }));

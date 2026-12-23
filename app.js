@@ -25,6 +25,12 @@
   var prices = load("prices", {});          // prices[BTC].eur = {p, chg, t, live}
   var charts = {}, failed = {}, busy = {}, cursor = null;
   var liveOK = false;
+  var alarms = load("alarms", []);          // {id, cur, v, up}
+  var favs = load("favs", {}), rotating = load("rotate", false);
+  // Titel einer Liste, für die Kurse gebraucht werden: alle der offenen Liste, sonst nur die mit Alarm
+  function wanted(g) {
+    return g === group ? ALL[g] : ALL[g].filter(function (c) { return alarms.some(function (a) { return a.id === c.id; }); });
+  }
 
   /* ---------- Zahlen ---------- */
   function digits(p) {
@@ -43,6 +49,7 @@
     if (!(p > 0)) return;
     if (!prices[sym]) prices[sym] = {};
     prices[sym][c] = { p: p, chg: chg, t: Date.now(), live: live };
+    checkAlarms(sym, c, p);
     queue();
   }
 
@@ -61,15 +68,16 @@
     clearTimeout(wsTimer);
     if (ws) { ws.onclose = ws.onmessage = ws.onerror = null; try { ws.close(); } catch (e) {} }
     liveOK = false;
-    var list = [];
-    COINS.forEach(function (c) { if (c.stock) list.push(c.kraken + "/USD"); else if (c.kraken) list.push(c.kraken + "/EUR", c.kraken + "/USD"); });
-    if (!list.length) return;
+    var list = [], stocks = [];
+    wanted("krypto").forEach(function (c) { if (c.kraken) list.push(c.kraken + "/EUR", c.kraken + "/USD"); });
+    wanted("aktien").forEach(function (c) { stocks.push(c.kraken + "/USD"); });
+    if (!list.length && !stocks.length) return;
     wsLast = Date.now();
     try { ws = new WebSocket(WS_URL); } catch (e) { return retry(); }
     ws.onopen = function () {
-      var stocks = group === "aktien";
-      if (stocks) ws.send(JSON.stringify({ method: "subscribe", params: { channel: "ticker", symbol: ["EUR/USD"] } }));
-      ws.send(JSON.stringify({ method: "subscribe", params: { channel: "ticker", symbol: list, event_trigger: stocks ? "bbo" : "trades" } }));
+      function sub(s, how) { ws.send(JSON.stringify({ method: "subscribe", params: { channel: "ticker", symbol: s, event_trigger: how } })); }
+      if (stocks.length) { sub(["EUR/USD"], "trades"); sub(stocks, "bbo"); }
+      if (list.length) sub(list, "trades");
     };
     ws.onmessage = function (e) {
       wsLast = Date.now();
@@ -108,7 +116,7 @@
   }
   // Aktien ohne Live-Verbindung: Kurse direkt abfragen
   function pollStocks() {
-    if (document.hidden || group !== "aktien" || liveOK) return;
+    if (document.hidden || !wanted("aktien").length || liveOK) return;
     getJSON("https://api.kraken.com/0/public/Ticker?pair=EURUSD", function (j) {
       for (var n in j.result) { eurusd = +j.result[n].c[0]; save("eurusd", eurusd); }
     }, function () {});
@@ -121,10 +129,10 @@
     }, queue);
   }
   function poll() {
-    if (document.hidden || group !== "krypto") return;
-    var ids = COINS.map(function (c) { return c.coingecko; }).join(",");
+    if (document.hidden || !wanted("krypto").length) return;
+    var ids = ALL.krypto.map(function (c) { return c.coingecko; }).join(",");
     getJSON(REST + "simple/price?ids=" + ids + "&vs_currencies=eur,usd&include_24hr_change=true", function (j) {
-      COINS.forEach(function (c) {
+      ALL.krypto.forEach(function (c) {
         var d = j[c.coingecko]; if (!d) return;
         ["eur", "usd"].forEach(function (k) {
           var old = get(c.id, k);
@@ -292,6 +300,11 @@
       g.fillStyle = ink; g.fillRect(W - R + 2, y - 14, R - 2, 28);
       g.fillStyle = getComputedStyle(document.body).getPropertyValue("--ground"); g.font = "600 16px " + fam; g.textAlign = "left"; g.fillText(s, W - R + 10, y + 1);
     }
+    alarms.forEach(function (a) {
+      if (a.id !== sel || a.cur !== cur || a.v < lo || a.v > hi) return;
+      var ay = Y(a.v); g.strokeStyle = g.fillStyle = "#ffd84a"; g.lineWidth = 1.5; g.beginPath(); g.moveTo(L, ay); g.lineTo(W - R, ay); g.stroke();
+      g.font = "600 15px " + fam; g.textAlign = "left"; g.fillText("Alarm " + num(a.v, digits(a.v)), L + 6, ay - 11);
+    });
     if (q) {
       g.setLineDash([4, 4]); g.strokeStyle = ink; g.lineWidth = 1; g.beginPath(); g.moveTo(L, yNow); g.lineTo(W - R, yNow); g.stroke(); g.setLineDash([]);
       tag(yNow, num(q.p, digits(q.p)));
@@ -309,12 +322,93 @@
     }
   }
 
+  /* ---------- Kursalarm ---------- */
+  var ringing = [], blinkTimer;
+  function saveAlarms() { save("alarms", alarms); }
+  function checkAlarms(id, c, p) {
+    var hit = alarms.filter(function (a) { return a.id === id && a.cur === c && (a.up ? p >= a.v : p <= a.v); });
+    if (!hit.length) return;
+    alarms = alarms.filter(function (a) { return hit.indexOf(a) < 0; }); saveAlarms();
+    hit.forEach(function (a) { ringing.push({ id: id, s: bySym[id].name + (a.up ? " über " : " unter ") + money(a.v, c) }); });
+    $("atext").textContent = ringing.slice(-4).map(function (r) { return r.s; }).join("\n");
+    $("alarm").hidden = false; $("alarm").className = "blink";
+    clearTimeout(blinkTimer); blinkTimer = setTimeout(function () { $("alarm").className = ""; }, 120000);  // danach ruhig stehen lassen
+    if (!$("panel").hidden) fillPanel();
+    mark();
+  }
+  $("alarm").addEventListener("click", function () {
+    var r = ringing[ringing.length - 1]; ringing = []; $("alarm").hidden = true; clearTimeout(blinkTimer);
+    if (r) { closePanel(); show(r.id); }
+  });
+  function show(id) {                       // Titel zeigen, bei Bedarf Liste wechseln
+    var g = bySym[id].stock ? "aktien" : "krypto";
+    sel = id; if (g !== group) { picked[g] = id; setGroup(g); } else change();
+  }
+  function parse(s, near) {                 // "45.000", "0,75" und "0.75" verstehen
+    s = s.replace(/[^0-9.,]/g, "");
+    if (s.indexOf(",") >= 0) return parseFloat(s.replace(/\./g, "").replace(",", "."));
+    var a = parseFloat(s), b = parseFloat(s.replace(/\./g, ""));
+    if (!(a > 0) || a === b || !near) return b;
+    return Math.abs(Math.log(a / near)) < Math.abs(Math.log(b / near)) ? a : b;
+  }
+  function fillPanel() {
+    var q = get(sel, cur), c = bySym[sel], ul = $("plist");
+    text($("ptitle"), "Kursalarm für " + c.name);
+    text($("pnow"), q ? "Aktuell " + money(q.p, cur) : "Noch kein Kurs geladen");
+    ul.textContent = "";
+    alarms.forEach(function (a) {
+      if (a.id !== sel) return;
+      var li = document.createElement("li"), s = document.createElement("span"), b = document.createElement("button");
+      s.textContent = (a.up ? "über " : "unter ") + money(a.v, a.cur); b.textContent = "Löschen"; b.className = "btn";
+      b.addEventListener("click", function () { alarms = alarms.filter(function (x) { return x !== a; }); saveAlarms(); fillPanel(); change(); });
+      li.appendChild(s); li.appendChild(b); ul.appendChild(li);
+    });
+    $("fav").checked = !!favs[sel];
+    text($("pfav").lastChild, c.kuerzel + " beim automatischen Wechsel zeigen. Ohne Auswahl laufen alle Titel der Liste durch.");
+  }
+  function closePanel() { $("panel").hidden = true; $("pinput").blur(); }
+  $("bell").addEventListener("click", function () { $("pinput").value = ""; text($("phint"), ""); fillPanel(); $("panel").hidden = false; });
+  $("pclose").addEventListener("click", closePanel);
+  $("panel").addEventListener("click", function (e) { if (e.target === this) closePanel(); });
+  $("quick").addEventListener("click", function (e) {
+    var v = e.target.getAttribute("data-p"), q = get(sel, cur); if (!v || !q) return;
+    var t = q.p * (1 + v / 100); $("pinput").value = num(t, digits(t));
+  });
+  $("pform").addEventListener("submit", function (e) {
+    e.preventDefault();
+    var q = get(sel, cur), v = q && parse($("pinput").value, q.p);
+    if (!q) return text($("phint"), "Warte, bis ein Kurs geladen ist.");
+    if (!(v > 0)) return text($("phint"), "Gib einen Kurs ein, zum Beispiel " + num(q.p * 1.05, digits(q.p)) + ".");
+    if (v === q.p) return text($("phint"), "Das ist der aktuelle Kurs. Wähle eine Marke darüber oder darunter.");
+    alarms.push({ id: sel, cur: cur, v: v, up: v > q.p }); saveAlarms();
+    $("pinput").value = ""; $("pinput").blur();
+    text($("phint"), "Alarm gesetzt: " + (v > q.p ? "über " : "unter ") + money(v, cur));
+    fillPanel(); change();
+  });
+  $("fav").addEventListener("change", function () { if (this.checked) favs[sel] = 1; else delete favs[sel]; save("favs", favs); });
+
+  /* ---------- Automatischer Wechsel ---------- */
+  var nextAt = 0, PACE = Math.max(5, CFG.wechselSekunden || 30) * 1000;
+  setInterval(function () {
+    if (!rotating || document.hidden || Date.now() < nextAt) return;
+    if (!$("panel").hidden || !$("alarm").hidden || cursor !== null) return;
+    nextAt = Date.now() + PACE;
+    var l = COINS.filter(function (c) { return favs[c.id]; }); if (!l.length) l = COINS;
+    var i = l.indexOf(bySym[sel]); sel = l[(i + 1) % l.length].id; change();
+  }, 1000);
+  $("rotate").addEventListener("click", function () { rotating = !rotating; save("rotate", rotating); nextAt = Date.now() + PACE; mark(); });
+  // Wer das iPad bedient, hat zwei Minuten Ruhe, bevor es weiterläuft
+  document.addEventListener("click", function (e) { if (!$("rotate").contains(e.target)) nextAt = Date.now() + 120000; }, true);
+
   /* ---------- Bedienung ---------- */
   function mark() {
     [].forEach.call($("cur").children, function (b) { b.className = b.getAttribute("data-c") === cur ? "on" : ""; b.setAttribute("aria-pressed", b.className === "on"); });
     [].forEach.call($("range").children, function (b) { b.className = +b.getAttribute("data-d") === days ? "on" : ""; b.setAttribute("aria-pressed", b.className === "on"); });
     [].forEach.call($("group").children, function (b) { b.className = b.getAttribute("data-g") === group ? "on" : ""; b.setAttribute("aria-pressed", b.className === "on"); });
-    $("candle").className = chartMode ? "on" : ""; $("candle").setAttribute("aria-pressed", chartMode);
+    $("rotate").className = rotating ? "tool on" : "tool"; $("rotate").setAttribute("aria-pressed", rotating);
+    var has = alarms.some(function (a) { return a.id === sel; });
+    $("bell").className = has ? "tool on" : "tool"; $("bell").setAttribute("aria-pressed", has);
+    $("candle").className = chartMode ? "tool on" : "tool"; $("candle").setAttribute("aria-pressed", chartMode);
   }
   function change() {
     picked[group] = sel; save("group", group); save("coin", picked.krypto); save("aktie", picked.aktien); save("cur", cur); save("days", days); save("chart", chartMode);
@@ -334,8 +428,9 @@
   $("group").style.display = ALL.aktien.length ? "" : "none";
   $("group").addEventListener("click", function (e) {
     var v = e.target.getAttribute("data-g"); if (!v || v === group) return;
-    group = v; useGroup(); buildList(); wsWait = 2000; change(); connect(); poll(); pollStocks();
+    setGroup(v);
   });
+  function setGroup(v) { group = v; useGroup(); buildList(); wsWait = 2000; change(); connect(); poll(); pollStocks(); }
   $("cur").addEventListener("click", function (e) { var v = e.target.getAttribute("data-c"); if (v) { cur = v; change(); } });
   $("range").addEventListener("click", function (e) { var v = e.target.getAttribute("data-d"); if (v) { days = +v; change(); } });
   $("candle").addEventListener("click", function () { chartMode = !chartMode; change(); });

@@ -22,8 +22,14 @@
       <div class="seg" id="cur" role="group" aria-label="Währung">
         <button data-c="eur">€</button><button data-c="usd">$</button>
       </div>
-      <button id="candle" aria-label="Kerzenchart" aria-pressed="false">
+      <button id="candle" class="tool" aria-label="Kerzenchart" aria-pressed="false">
         <svg viewBox="0 0 28 28" width="28" height="28" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2"><path d="M7 3v5M7 19v6M21 3v4M21 16v6"/><rect x="4" y="8" width="6" height="11"/><rect x="18" y="7" width="6" height="9" fill="currentColor"/></g></svg>
+      </button>
+      <button id="rotate" class="tool" aria-label="Automatischer Wechsel" aria-pressed="false">
+        <svg viewBox="0 0 28 28" width="28" height="28" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2.4"><path d="M23 12a9.5 9.5 0 0 0-17-3.5M5 16a9.5 9.5 0 0 0 17 3.5"/><path d="M5.5 3v6h6M22.500 25v-6h-6"/></g></svg>
+      </button>
+      <button id="bell" class="tool" aria-label="Kursalarm" aria-pressed="false">
+        <svg viewBox="0 0 28 28" width="28" height="28" aria-hidden="true"><path d="M14 4a7 7 0 0 0-7 7v6l-2.500 4h19L21 17v-6a7 7 0 0 0-7-7zM11.500 23.500a2.600 2.600 0 0 0 5 0" fill="none" stroke="currentColor" stroke-width="2.200" stroke-linejoin="round"/></svg>
       </button>
     </div>
   </header>
@@ -42,6 +48,21 @@
   <nav id="coins" aria-label="Coins"></nav>
   <footer><span id="status">Verbinde …</span><span id="source"></span></footer>
 </div>
+<div id="panel" hidden>
+  <div id="sheet" role="dialog" aria-labelledby="ptitle">
+    <div class="row"><h2 id="ptitle"></h2><button id="pclose" class="btn">Fertig</button></div>
+    <p id="pnow"></p>
+    <form id="pform" class="row">
+      <input id="pinput" type="text" inputmode="decimal" autocomplete="off" aria-label="Kursmarke">
+      <button class="btn main" type="submit">Alarm setzen</button>
+    </form>
+    <div id="quick" class="row"><button data-p="-10">−10 %</button><button data-p="-5">−5 %</button><button data-p="5">+5 %</button><button data-p="10">+10 %</button></div>
+    <p id="phint"></p>
+    <ul id="plist"></ul>
+    <label id="pfav"><input type="checkbox" id="fav"><span></span></label>
+  </div>
+</div>
+<button id="alarm" hidden><span id="atext"></span><span id="ahint">Zum Beenden antippen</span></button>
 <script src="config.js"></script>
 <script src="app.js"></script>
 </body>
