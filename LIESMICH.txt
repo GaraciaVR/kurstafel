@@ -1,0 +1,15 @@
+KURSTAFEL
+
+GitHub
+1. Neues öffentliches Repository anlegen, z. B. "kurstafel".
+2. Add file > Upload files: alle Dateien aus diesem Ordner hineinziehen, dann "Commit changes".
+3. Settings > Pages > "Deploy from a branch" > main, / (root) > Save.
+4. Nach ein bis zwei Minuten steht dort die Adresse.
+
+iPad
+1. Adresse in Safari öffnen, warten bis Kurse erscheinen.
+2. Teilen > Zum Home-Bildschirm. Danach vom Home-Bildschirm starten und einmal mit Internet laufen lassen.
+3. Einstellungen > Anzeige & Helligkeit > Automatische Sperre > Nie.
+
+Coins ändern: config.js bearbeiten.
+Keine Passwörter, Wallet-Wörter oder Bestände hochladen.

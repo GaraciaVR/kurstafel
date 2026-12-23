@@ -1,0 +1,262 @@
+/* Kurstafel. Bewusst in älterem JavaScript, damit sie ab iOS 12 läuft. */
+(function () {
+  "use strict";
+  var CFG = KURSTAFEL, COINS = CFG.coins, SIGN = { eur: "€", usd: "$" };
+  var REST = "https://api.coingecko.com/api/v3/", WS_URL = "wss://ws.kraken.com/v2";
+  function $(id) { return document.getElementById(id); }
+  function load(k, d) { try { var v = JSON.parse(localStorage.getItem("kt_" + k)); return v === null ? d : v; } catch (e) { return d; } }
+  function save(k, v) { try { localStorage.setItem("kt_" + k, JSON.stringify(v)); } catch (e) {} }
+
+  var bySym = {}, byKraken = {};
+  COINS.forEach(function (c) { bySym[c.kuerzel] = c; if (c.kraken) byKraken[c.kraken] = c; });
+  var sel = load("coin", CFG.startCoin); if (!bySym[sel]) sel = COINS[0].kuerzel;
+  var cur = load("cur", CFG.startWaehrung); if (!SIGN[cur]) cur = "eur";
+  var days = load("days", 1), chartMode = load("chart", false);
+  var prices = load("prices", {});          // prices[BTC].eur = {p, chg, t, live}
+  var charts = {}, failed = {}, busy = {}, cursor = null;
+  var liveOK = false;
+
+  /* ---------- Zahlen ---------- */
+  function digits(p) {
+    if (p >= 10000) return 0;
+    if (p >= 1) return 2;
+    if (p <= 0) return 2;
+    return Math.min(8, 3 - Math.floor(Math.log(p) / Math.LN10));
+  }
+  function num(p, d) { return p.toLocaleString("de-DE", { minimumFractionDigits: d, maximumFractionDigits: d }); }
+  function money(p, c) { return num(p, digits(p)) + "\u00a0" + SIGN[c]; }
+  function pct(v) { return (v > 0 ? "+" : v < 0 ? "−" : "") + num(Math.abs(v), 2) + "\u00a0%"; }
+  function two(n) { return (n < 10 ? "0" : "") + n; }
+  function clock(t) { var d = new Date(t); return two(d.getHours()) + ":" + two(d.getMinutes()); }
+  function get(sym, c) { return prices[sym] && prices[sym][c]; }
+  function put(sym, c, p, chg, live) {
+    if (!(p > 0)) return;
+    if (!prices[sym]) prices[sym] = {};
+    prices[sym][c] = { p: p, chg: chg, t: Date.now(), live: live };
+    queue();
+  }
+
+  /* ---------- Echtzeit: Kraken ---------- */
+  var ws = null, wsLast = 0, wsWait = 2000, wsTimer = null;
+  function connect() {
+    clearTimeout(wsTimer);
+    if (ws) { ws.onclose = ws.onmessage = ws.onerror = null; try { ws.close(); } catch (e) {} }
+    liveOK = false;
+    var list = [];
+    COINS.forEach(function (c) { if (c.kraken) list.push(c.kraken + "/EUR", c.kraken + "/USD"); });
+    if (!list.length) return;
+    wsLast = Date.now();
+    try { ws = new WebSocket(WS_URL); } catch (e) { return retry(); }
+    ws.onopen = function () {
+      ws.send(JSON.stringify({ method: "subscribe", params: { channel: "ticker", symbol: list } }));
+    };
+    ws.onmessage = function (e) {
+      wsLast = Date.now();
+      var m; try { m = JSON.parse(e.data); } catch (x) { return; }
+      if (m.channel !== "ticker" || !m.data) return;
+      liveOK = true; wsWait = 2000;
+      m.data.forEach(function (d) {
+        var s = d.symbol.split("/"), c = byKraken[s[0]], k = s[1].toLowerCase();
+        if (c && SIGN[k]) put(c.kuerzel, k, d.last, d.change_pct, true);
+      });
+    };
+    ws.onclose = retry;
+  }
+  function retry() {
+    liveOK = false; queue();
+    clearTimeout(wsTimer);
+    wsTimer = setTimeout(connect, wsWait);
+    wsWait = Math.min(60000, wsWait * 2);
+  }
+  setInterval(function () { if (Date.now() - wsLast > 20000 && ws && ws.readyState < 2) { ws.onclose = null; retry(); } }, 5000);
+
+  /* ---------- Minutenkurse und Charts: CoinGecko ---------- */
+  function getJSON(url, ok, bad) {
+    var x = new XMLHttpRequest();
+    x.open("GET", url); x.timeout = 15000;
+    x.onload = function () {
+      var j; if (x.status !== 200) return bad();
+      try { j = JSON.parse(x.responseText); } catch (e) { return bad(); }
+      ok(j);
+    };
+    x.onerror = x.ontimeout = bad;
+    x.send();
+  }
+  function poll() {
+    if (document.hidden) return;
+    var ids = COINS.map(function (c) { return c.coingecko; }).join(",");
+    getJSON(REST + "simple/price?ids=" + ids + "&vs_currencies=eur,usd&include_24hr_change=true", function (j) {
+      COINS.forEach(function (c) {
+        var d = j[c.coingecko]; if (!d) return;
+        ["eur", "usd"].forEach(function (k) {
+          var old = get(c.kuerzel, k);
+          if (liveOK && old && old.live) return;      // Echtzeitkurs hat Vorrang
+          put(c.kuerzel, k, d[k], d[k + "_24h_change"], false);
+        });
+      });
+      save("prices", prices);
+    }, queue);
+  }
+  function key() { return sel + "_" + cur + "_" + (chartMode ? days : 1); }
+  function needChart() {
+    var k = key(), c = charts[k] || (charts[k] = load("c_" + k, null));
+    if (busy[k] || (c && Date.now() - c.t < 300000) || Date.now() - (failed[k] || 0) < 60000) return;
+    busy[k] = true;
+    getJSON(REST + "coins/" + bySym[sel].coingecko + "/ohlc?vs_currency=" + cur + "&days=" + (chartMode ? days : 1), function (j) {
+      busy[k] = false;
+      if (!j || !j.length) { failed[k] = Date.now(); return queue(); }
+      charts[k] = { t: Date.now(), d: j }; save("c_" + k, charts[k]); delete failed[k]; queue();
+    }, function () { busy[k] = false; failed[k] = Date.now(); queue(); });
+  }
+  var chartTimer;
+  function chartSoon() { clearTimeout(chartTimer); chartTimer = setTimeout(needChart, 350); }
+
+  /* ---------- Anzeige ---------- */
+  var pending = false, lastFit = "";
+  function queue() { if (!pending) { pending = true; setTimeout(function () { pending = false; draw(); }, 250); } }
+  function text(el, s) { if (el.textContent !== s) el.textContent = s; }
+  function fit(s) {
+    // Schriftgröße so wählen, dass der Kurs die Fläche füllt; nur bei neuer Länge neu messen
+    var box = $("pricebox"), el = $("price"), f = s.length + "|" + sel + cur + box.clientWidth + "x" + box.clientHeight;
+    if (f === lastFit) return; lastFit = f;
+    el.style.fontSize = "100px";
+    var pad = parseFloat(getComputedStyle(box).paddingLeft) * 2;
+    var w = (box.clientWidth - pad) * 0.98 / el.offsetWidth, h = box.clientHeight / 100;
+    el.style.fontSize = Math.floor(100 * Math.min(w, h)) + "px";
+  }
+  function draw() {
+    var q = get(sel, cur), o = cur === "eur" ? "usd" : "eur", q2 = get(sel, o);
+    text($("sym"), sel); text($("name"), bySym[sel].name);
+    var s = q ? money(q.p, cur) : "…";
+    text($("price"), s); fit(s);
+    text($("chg"), q && q.chg != null ? (q.chg >= 0 ? "▲ " : "▼ ") + pct(q.chg) : "");
+    text($("other"), q2 ? money(q2.p, o) : "");
+    document.body.className = (q && q.chg != null ? (q.chg >= 0 ? "up" : "down") : "flat") + (chartMode ? " chart" : "");
+    COINS.forEach(function (c) {
+      var p = get(c.kuerzel, cur);
+      c.el.className = c.kuerzel === sel ? "on" : "";
+      text(c.i, p && p.chg != null ? pct(p.chg) : "–");
+    });
+    var st;
+    if (!q) st = "Warte auf Kurse …";
+    else if (q.live && liveOK) st = "Live, " + clock(wsLast) + " Uhr";
+    else if (Date.now() - q.t < 180000) st = "Stand " + clock(q.t) + " Uhr, etwa jede Minute neu";
+    else st = "Keine Verbindung, letzter Kurs von " + clock(q.t) + " Uhr";
+    text($("status"), st);
+    drawChart(q);
+  }
+
+  function drawChart(q) {
+    var cv = $("chart"), W = cv.clientWidth, H = cv.clientHeight, r = window.devicePixelRatio || 1;
+    if (!W || !H) return;
+    if (cv.width !== Math.round(W * r) || cv.height !== Math.round(H * r)) { cv.width = Math.round(W * r); cv.height = Math.round(H * r); }
+    var g = cv.getContext("2d"); g.setTransform(r, 0, 0, r, 0, 0); g.clearRect(0, 0, W, H);
+    var k = key(), c = charts[k];
+    text($("msg"), c ? "" : failed[k] ? "Chart gerade nicht verfügbar. Neuer Versuch in einer Minute." : "Chart wird geladen …");
+    if (!c) return;
+    var d = c.d.slice(), lastC = d[d.length - 1];
+    // laufende Kerze mit dem aktuellen Kurs
+    if (q && q.t > lastC[0]) d.push([q.t, lastC[4], Math.max(lastC[4], q.p), Math.min(lastC[4], q.p), q.p]);
+    var lo = Infinity, hi = -Infinity, n = d.length, i;
+    for (i = 0; i < n; i++) { lo = Math.min(lo, d[i][3]); hi = Math.max(hi, d[i][2]); }
+    if (hi === lo) { hi *= 1.001; lo *= 0.999; }
+    var ink = "#f3f8f6", soft = "rgba(243,248,246,.74)", line = "rgba(243,248,246,.16)";
+    var R = chartMode ? 104 : 0, B = chartMode ? 28 : 6, T = chartMode ? 14 : 6, L = chartMode ? 28 : 0;
+    if (chartMode && W < 700) { R = 98; L = 12; }
+    var pw = W - L - R, ph = H - T - B, step = pw / n;
+    function X(i) { return L + step * (i + 0.5); }
+    function Y(v) { return T + (hi - v) / (hi - lo) * ph; }
+    var fam = "-apple-system,Roboto,sans-serif";
+
+    if (!chartMode) {
+      g.beginPath();
+      for (i = 0; i < n; i++) g.lineTo(n > 1 ? i / (n - 1) * W : 0, Y(d[i][4]));
+      g.lineWidth = 3; g.lineJoin = "round"; g.strokeStyle = ink; g.stroke();
+      g.lineTo(W, H); g.lineTo(0, H); g.closePath(); g.fillStyle = "rgba(243,248,246,.10)"; g.fill();
+      return;
+    }
+    // Preisachse mit runden Werten
+    var raw = (hi - lo) / Math.max(2, Math.floor(ph / 62)), mag = Math.pow(10, Math.floor(Math.log(raw) / Math.LN10)), m = raw / mag;
+    var st = (m <= 1 ? 1 : m <= 2 ? 2 : m <= 5 ? 5 : 10) * mag;
+    var dg = Math.max(0, Math.min(10, -Math.floor(Math.log(st) / Math.LN10 + 1e-9)));
+    var yNow = q ? Y(q.p) : -99;
+    g.font = "15px " + fam; g.textBaseline = "middle"; g.textAlign = "left"; g.lineWidth = 1;
+    for (var v = Math.ceil(lo / st) * st; v <= hi; v += st) {
+      var y = Math.round(Y(v)) + 0.5;
+      g.strokeStyle = line; g.beginPath(); g.moveTo(L, y); g.lineTo(W - R, y); g.stroke();
+      if (Math.abs(y - yNow) > 22) { g.fillStyle = soft; g.fillText(num(v, dg), W - R + 10, y); }
+    }
+    // Zeitachse
+    g.textAlign = "center"; g.fillStyle = soft;
+    var ticks = Math.max(2, Math.floor(pw / 130));
+    for (var j = 0; j < ticks; j++) {
+      i = Math.floor((j + 0.5) * n / ticks); var t = new Date(d[i][0]);
+      g.fillText(days === 1 ? clock(d[i][0]) : days === 365 ? two(t.getMonth() + 1) + "/" + t.getFullYear() : t.getDate() + "." + (t.getMonth() + 1) + ".", X(i), H - B / 2);
+    }
+    // Kerzen: steigend hohl, fallend gefüllt
+    var bw = Math.max(2, Math.min(22, step * 0.66));
+    for (i = 0; i < n; i++) {
+      var up = d[i][4] >= d[i][1], x = X(i), a = Y(Math.max(d[i][1], d[i][4])), b = Y(Math.min(d[i][1], d[i][4])), bh = Math.max(1.5, b - a);
+      g.strokeStyle = g.fillStyle = up ? "#7ff0be" : "#ffa79b"; g.lineWidth = 1.5;
+      g.beginPath(); g.moveTo(x, Y(d[i][2])); g.lineTo(x, a); g.moveTo(x, b); g.lineTo(x, Y(d[i][3])); g.stroke();
+      if (up && bw > 5) g.strokeRect(x - bw / 2 + .75, a, bw - 1.5, bh); else g.fillRect(x - bw / 2, a, bw, bh);
+    }
+    function tag(y, s) {
+      y = Math.max(14, Math.min(H - 14, y));
+      g.fillStyle = ink; g.fillRect(W - R + 2, y - 14, R - 2, 28);
+      g.fillStyle = getComputedStyle(document.body).getPropertyValue("--ground"); g.font = "600 16px " + fam; g.textAlign = "left"; g.fillText(s, W - R + 10, y + 1);
+    }
+    if (q) {
+      g.setLineDash([4, 4]); g.strokeStyle = ink; g.lineWidth = 1; g.beginPath(); g.moveTo(L, yNow); g.lineTo(W - R, yNow); g.stroke(); g.setLineDash([]);
+      tag(yNow, num(q.p, digits(q.p)));
+    }
+    if (cursor !== null) {
+      i = Math.max(0, Math.min(n - 1, Math.floor((cursor - L) / step)));
+      var e = d[i], z = new Date(e[0]), xx = X(i);
+      g.strokeStyle = ink; g.lineWidth = 1; g.beginPath(); g.moveTo(xx, T); g.lineTo(xx, H - B); g.stroke();
+      var l1 = z.getDate() + "." + (z.getMonth() + 1) + "." + (days === 365 ? z.getFullYear() : " " + clock(e[0]) + " Uhr") + "   " + money(e[4], cur);
+      var l2 = "Hoch " + num(e[2], digits(e[2])) + "   Tief " + num(e[3], digits(e[3]));
+      g.font = "600 16px " + fam; var tw = Math.max(g.measureText(l1).width, g.measureText(l2).width) + 24;
+      var bx = Math.max(L, Math.min(W - R - tw, xx - tw / 2));
+      g.fillStyle = ink; g.fillRect(bx, 0, tw, 52);
+      g.fillStyle = "#14201c"; g.textAlign = "left"; g.fillText(l1, bx + 12, 16); g.font = "15px " + fam; g.fillText(l2, bx + 12, 37);
+    }
+  }
+
+  /* ---------- Bedienung ---------- */
+  function mark() {
+    [].forEach.call($("cur").children, function (b) { b.className = b.getAttribute("data-c") === cur ? "on" : ""; b.setAttribute("aria-pressed", b.className === "on"); });
+    [].forEach.call($("range").children, function (b) { b.className = +b.getAttribute("data-d") === days ? "on" : ""; b.setAttribute("aria-pressed", b.className === "on"); });
+    $("candle").className = chartMode ? "on" : ""; $("candle").setAttribute("aria-pressed", chartMode);
+  }
+  function change() {
+    save("coin", sel); save("cur", cur); save("days", days); save("chart", chartMode);
+    var k = key(); if (!charts[k]) charts[k] = load("c_" + k, null);
+    cursor = null; mark(); draw(); draw(); chartSoon();   // zweites Mal: Layout hat sich evtl. geändert
+  }
+  COINS.forEach(function (c) {
+    c.el = document.createElement("button"); c.el.setAttribute("aria-label", c.name);
+    var b = document.createElement("b"); b.textContent = c.kuerzel; c.i = document.createElement("i");
+    c.el.appendChild(b); c.el.appendChild(c.i); $("coins").appendChild(c.el);
+    c.el.addEventListener("click", function () { sel = c.kuerzel; change(); });
+  });
+  $("cur").addEventListener("click", function (e) { var v = e.target.getAttribute("data-c"); if (v) { cur = v; change(); } });
+  $("range").addEventListener("click", function (e) { var v = e.target.getAttribute("data-d"); if (v) { days = +v; change(); } });
+  $("candle").addEventListener("click", function () { chartMode = !chartMode; change(); });
+  var cv = $("chart");
+  function move(x) { if (chartMode) { cursor = x - cv.getBoundingClientRect().left; drawChart(get(sel, cur)); } }
+  function end() { cursor = null; drawChart(get(sel, cur)); }
+  cv.addEventListener("touchstart", function (e) { move(e.touches[0].clientX); });
+  cv.addEventListener("touchmove", function (e) { e.preventDefault(); move(e.touches[0].clientX); }, { passive: false });
+  cv.addEventListener("touchend", end); cv.addEventListener("touchcancel", end);
+  cv.addEventListener("mousemove", function (e) { move(e.clientX); }); cv.addEventListener("mouseleave", end);
+  window.addEventListener("resize", function () { setTimeout(draw, 100); });
+  document.addEventListener("visibilitychange", function () { if (!document.hidden) { wsWait = 2000; connect(); poll(); chartSoon(); } });
+  window.addEventListener("online", function () { wsWait = 2000; connect(); poll(); });
+
+  change(); connect(); poll();
+  setInterval(poll, 60000);
+  setInterval(function () { if (!document.hidden) needChart(); draw(); save("prices", prices); }, 30000);
+
+  if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js")["catch"](function () {});
+})();

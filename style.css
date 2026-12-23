@@ -1,0 +1,54 @@
+:root{--ground:#26323c;--ink:#f3f8f6;--soft:rgba(243,248,246,.74);--shade:rgba(0,0,0,.26)}
+body.up{--ground:#0c3f31}
+body.down{--ground:#541629}
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;overflow:hidden;background:var(--ground)}
+body{color:var(--ink);transition:background-color .8s;-webkit-user-select:none;user-select:none;
+ font-family:"Avenir Next",-apple-system,"Roboto",sans-serif;font-size:17px}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;touch-action:manipulation;border-radius:0}
+button:focus{outline:none}
+button:focus-visible{outline:3px solid var(--ink);outline-offset:-3px}
+#app{position:absolute;top:0;right:0;bottom:0;left:0;display:flex;flex-direction:column;
+ padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)}
+header{flex:none;display:flex;justify-content:space-between;align-items:center;padding:16px 28px 0}
+#title{display:flex;align-items:baseline;min-width:0;white-space:nowrap}
+#sym,#price,#chg{font-family:"Avenir Next Condensed","Roboto Condensed","Roboto","Arial Narrow",sans-serif;font-stretch:75%;font-weight:700}
+#sym{font-size:76px;line-height:1}
+#name{margin-left:16px;font-size:22px;color:var(--soft)}
+#chg{margin-left:26px;font-size:46px;font-weight:600}
+#tools{display:flex;align-items:center;flex:none}
+.seg{display:flex;background:var(--shade)}
+.seg button{min-width:52px;height:48px;padding:0 15px;font-weight:600}
+#cur button{font-size:24px}
+.seg button.on,#candle.on{background:var(--ink);color:var(--ground)}
+#candle{margin-left:12px;width:60px;height:48px;background:var(--shade);display:flex;align-items:center;justify-content:center}
+main{flex:1;min-height:0;display:flex;flex-direction:column}
+#pricebox{flex:1.9;min-height:0;display:flex;align-items:center;justify-content:center;overflow:hidden;padding:0 28px}
+#price{white-space:nowrap;line-height:.95;font-size:200px;font-variant-numeric:tabular-nums}
+#sub{flex:none;display:flex;justify-content:space-between;align-items:center;padding:0 28px;height:52px}
+#other{font-size:26px;color:var(--soft);font-variant-numeric:tabular-nums}
+#range{visibility:hidden}
+#chartbox{flex:1;min-height:0;position:relative}
+#chart{position:absolute;left:0;top:0;width:100%;height:100%;touch-action:none}
+#msg{position:absolute;left:28px;right:28px;top:40%;text-align:center;color:var(--soft)}
+body.chart #pricebox{flex:none;height:112px;justify-content:flex-start}
+body.chart #range{visibility:visible}
+#coins{flex:none;display:flex;flex-wrap:wrap;background:var(--shade)}
+#coins button{width:12.5%;height:62px;padding:0 4px;text-align:center;line-height:1.2;overflow:hidden}
+#coins b{display:block;font-size:19px;font-weight:600}
+#coins i{font-style:normal;font-size:14px;color:var(--soft);font-variant-numeric:tabular-nums}
+#coins button.on{background:var(--ink);color:var(--ground)}
+#coins button.on i{color:inherit}
+footer{flex:none;display:flex;justify-content:space-between;padding:6px 28px 8px;font-size:13px;color:var(--soft);background:var(--shade)}
+@media (max-width:700px){
+ header,#sub{padding-left:14px;padding-right:14px}#pricebox{padding:0 14px}
+ footer{padding-left:14px;padding-right:14px;font-size:12px}
+ #title{flex-wrap:wrap}#sym{font-size:46px}#name{display:none}#chg{font-size:26px;margin-left:12px}
+ .seg button{min-width:44px;height:44px;padding:0 9px;font-size:14px}#candle{width:50px;height:44px}
+ #sub{flex-wrap:wrap;height:auto;min-height:52px}#other{font-size:20px}
+ body:not(.chart) #range{display:none}
+ #coins button{width:25%;height:50px}#coins b{font-size:16px}#coins i{font-size:12px}
+ body.chart #pricebox{height:84px}
+}
+@media (max-height:560px){#sym{font-size:44px}#chg{font-size:28px}#coins button{height:44px}#coins i{display:none}body.chart #pricebox{height:64px}header{padding-top:8px}}
+@media (prefers-reduced-motion:reduce){body{transition:none}}
