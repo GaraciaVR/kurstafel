@@ -8,8 +8,18 @@
   function save(k, v) { try { localStorage.setItem("kt_" + k, JSON.stringify(v)); } catch (e) {} }
 
   var bySym = {}, byKraken = {};
-  COINS.forEach(function (c) { bySym[c.kuerzel] = c; if (c.kraken) byKraken[c.kraken] = c; });
-  var sel = load("coin", CFG.startCoin); if (!bySym[sel]) sel = COINS[0].kuerzel;
+  var ALL = { krypto: CFG.coins, aktien: CFG.aktien || [] };
+  ALL.krypto.forEach(function (c) { c.id = c.kuerzel; });
+  ALL.aktien.forEach(function (c) { c.id = "A_" + c.kuerzel; c.stock = true; });
+  ALL.krypto.concat(ALL.aktien).forEach(function (c) { bySym[c.id] = c; if (c.kraken) byKraken[c.kraken] = c; });
+  var group = load("group", "krypto"); if (!ALL[group] || !ALL[group].length) group = "krypto";
+  var picked = { krypto: load("coin", CFG.startCoin), aktien: load("aktie", "A_" + CFG.startAktie) }, sel;
+  function useGroup() {
+    COINS = ALL[group]; sel = picked[group];
+    if (!bySym[sel] || COINS.indexOf(bySym[sel]) < 0) sel = COINS[0].id;
+  }
+  useGroup();
+  var eurusd = load("eurusd", 0);           // Dollar je Euro, für Aktien in Euro
   var cur = load("cur", CFG.startWaehrung); if (!SIGN[cur]) cur = "eur";
   var days = load("days", 1), chartMode = load("chart", false);
   var prices = load("prices", {});          // prices[BTC].eur = {p, chg, t, live}
@@ -36,6 +46,15 @@
     queue();
   }
 
+  function putStock(c, last, bid, ask, chg) {
+    // Bei selten gehandelten Titeln liegt der letzte Kurs oft daneben: auf die aktuelle Spanne begrenzen
+    var before = chg == null ? null : last / (1 + chg / 100), p = last;
+    if (bid > 0 && ask > bid && ask / bid < 1.03) p = Math.min(ask, Math.max(bid, last));
+    var g = before ? (p / before - 1) * 100 : null;
+    put(c.id, "usd", p, g, liveOK);
+    if (eurusd) put(c.id, "eur", p / eurusd, g, liveOK);
+  }
+
   /* ---------- Echtzeit: Kraken ---------- */
   var ws = null, wsLast = 0, wsWait = 2000, wsTimer = null;
   function connect() {
@@ -43,22 +62,26 @@
     if (ws) { ws.onclose = ws.onmessage = ws.onerror = null; try { ws.close(); } catch (e) {} }
     liveOK = false;
     var list = [];
-    COINS.forEach(function (c) { if (c.kraken) list.push(c.kraken + "/EUR", c.kraken + "/USD"); });
+    COINS.forEach(function (c) { if (c.stock) list.push(c.kraken + "/USD"); else if (c.kraken) list.push(c.kraken + "/EUR", c.kraken + "/USD"); });
     if (!list.length) return;
     wsLast = Date.now();
     try { ws = new WebSocket(WS_URL); } catch (e) { return retry(); }
     ws.onopen = function () {
-      ws.send(JSON.stringify({ method: "subscribe", params: { channel: "ticker", symbol: list } }));
+      var stocks = group === "aktien";
+      if (stocks) ws.send(JSON.stringify({ method: "subscribe", params: { channel: "ticker", symbol: ["EUR/USD"] } }));
+      ws.send(JSON.stringify({ method: "subscribe", params: { channel: "ticker", symbol: list, event_trigger: stocks ? "bbo" : "trades" } }));
     };
     ws.onmessage = function (e) {
       wsLast = Date.now();
       var m; try { m = JSON.parse(e.data); } catch (x) { return; }
       if (m.channel === "ohlc" && m.type === "snapshot" && m.data && ohlcWait) return ohlcWait(m.data);
       if (m.channel !== "ticker" || !m.data) return;
+      if (m.data[0] && m.data[0].symbol === "EUR/USD") { eurusd = m.data[0].last; save("eurusd", eurusd); return; }
       liveOK = true; wsWait = 2000;
       m.data.forEach(function (d) {
         var s = d.symbol.split("/"), c = byKraken[s[0]], k = s[1].toLowerCase();
-        if (c && SIGN[k]) put(c.kuerzel, k, d.last, d.change_pct, true);
+        if (c && c.stock) putStock(c, d.last, d.bid, d.ask, d.change_pct);
+        else if (c && SIGN[k]) put(c.id, k, d.last, d.change_pct, true);
       });
     };
     ws.onclose = retry;
@@ -83,16 +106,30 @@
     x.onerror = x.ontimeout = bad;
     x.send();
   }
+  // Aktien ohne Live-Verbindung: Kurse direkt abfragen
+  function pollStocks() {
+    if (document.hidden || group !== "aktien" || liveOK) return;
+    getJSON("https://api.kraken.com/0/public/Ticker?pair=EURUSD", function (j) {
+      for (var n in j.result) { eurusd = +j.result[n].c[0]; save("eurusd", eurusd); }
+    }, function () {});
+    getJSON("https://api.kraken.com/0/public/Ticker?asset_class=tokenized_asset&pair=" + ALL.aktien.map(function (c) { return c.kraken + "USD"; }).join(","), function (j) {
+      if (liveOK) return;
+      for (var n in j.result) {
+        var c = byKraken[n.slice(0, -3)], d = j.result[n];
+        if (c) putStock(c, +d.c[0], +d.b[0], +d.a[0], (d.c[0] / d.o - 1) * 100);
+      }
+    }, queue);
+  }
   function poll() {
-    if (document.hidden) return;
+    if (document.hidden || group !== "krypto") return;
     var ids = COINS.map(function (c) { return c.coingecko; }).join(",");
     getJSON(REST + "simple/price?ids=" + ids + "&vs_currencies=eur,usd&include_24hr_change=true", function (j) {
       COINS.forEach(function (c) {
         var d = j[c.coingecko]; if (!d) return;
         ["eur", "usd"].forEach(function (k) {
-          var old = get(c.kuerzel, k);
+          var old = get(c.id, k);
           if (liveOK && old && old.live) return;      // Echtzeitkurs hat Vorrang
-          put(c.kuerzel, k, d[k], d[k + "_24h_change"], false);
+          put(c.id, k, d[k], d[k + "_24h_change"], false);
         });
       });
       save("prices", prices);
@@ -103,22 +140,24 @@
      Kerze = [Zeit, Eröffnung, Hoch, Tief, Schluss]; step = Kerzenlänge in ms (nur Kraken) */
   var KR = { 1: [30, 48], 7: [240, 42], 30: [240, 180], 365: [10080, 52] };   // [Minuten, Anzahl]
   var ohlcWait = null;
-  function fromKraken(c, k, dd, ok, bad) {
-    var o = KR[dd], pair = (c.kraken === "BTC" ? "XBT" : c.kraken) + k.toUpperCase();
-    getJSON("https://api.kraken.com/0/public/OHLC?pair=" + pair + "&interval=" + o[0], function (j) {
+  function fromKraken(c, k, dd, ok, bad, o) {
+    o = o || KR[dd];
+    var pair = (c.kraken === "BTC" ? "XBT" : c.kraken) + (c.stock ? "USD" : k.toUpperCase());
+    getJSON("https://api.kraken.com/0/public/OHLC?" + (c.stock ? "asset_class=tokenized_asset&" : "") + "pair=" + pair + "&interval=" + o[0], function (j) {
       var res = j.result || {}, list = null;
       for (var n in res) if (n !== "last") list = res[n];
+      if (list && o === KR[365] && list.length < 15) return fromKraken(c, k, dd, ok, bad, [1440, 365]);  // junge Titel: Tageskerzen
       if (!list || list.length < 2) return bad();
       ok(list.slice(-o[1]).map(function (e) { return [e[0] * 1000, +e[1], +e[2], +e[3], +e[4]]; }), o[0] * 60000);
     }, bad);
   }
   function fromSocket(c, k, dd, ok, bad) {
     if (!ws || ws.readyState !== 1 || ohlcWait) return bad();
-    var o = KR[dd], par = { channel: "ohlc", symbol: [c.kraken + "/" + k.toUpperCase()], interval: o[0] };
+    var o = KR[dd], par = { channel: "ohlc", symbol: [c.kraken + "/" + (c.stock ? "USD" : k.toUpperCase())], interval: o[0] };
     function done(list) {
       clearTimeout(tm); ohlcWait = null;
       try { ws.send(JSON.stringify({ method: "unsubscribe", params: par })); } catch (e) {}
-      if (!list || list.length < o[1] * 0.7) return bad();
+      if (!list || list.length < (c.stock ? 2 : o[1] * 0.7)) return bad();
       ok(list.slice(-o[1]), o[0] * 60000);
     }
     var tm = setTimeout(done, 6000);
@@ -139,7 +178,7 @@
     if (busy[k] || (c && Date.now() - c.t < 300000) || Date.now() - (failed[k] || 0) < 60000) return;
     busy[k] = true;
     var coin = bySym[sel], cc = cur, dd = chartMode ? days : 1;
-    var way = coin.kraken ? [fromKraken, fromSocket, fromGecko] : [fromGecko];
+    var way = coin.stock ? [fromKraken, fromSocket] : coin.kraken ? [fromKraken, fromSocket, fromGecko] : [fromGecko];
     (function next() {
       var f = way.shift();
       if (!f) { busy[k] = false; failed[k] = Date.now(); return queue(); }
@@ -167,15 +206,15 @@
   }
   function draw() {
     var q = get(sel, cur), o = cur === "eur" ? "usd" : "eur", q2 = get(sel, o);
-    text($("sym"), sel); text($("name"), bySym[sel].name);
+    text($("sym"), bySym[sel].kuerzel); text($("name"), bySym[sel].name);
     var s = q ? money(q.p, cur) : "…";
     text($("price"), s); fit(s);
     text($("chg"), q && q.chg != null ? (q.chg >= 0 ? "▲ " : "▼ ") + pct(q.chg) : "");
     text($("other"), q2 ? money(q2.p, o) : "");
     document.body.className = (q && q.chg != null ? (q.chg >= 0 ? "up" : "down") : "flat") + (chartMode ? " chart" : "");
     COINS.forEach(function (c) {
-      var p = get(c.kuerzel, cur);
-      c.el.className = c.kuerzel === sel ? "on" : "";
+      var p = get(c.id, cur);
+      c.el.className = c.id === sel ? "on" : "";
       text(c.i, p && p.chg != null ? pct(p.chg) : "–");
     });
     var st;
@@ -195,7 +234,12 @@
     var k = key(), c = charts[k];
     text($("msg"), c ? "" : failed[k] ? "Chart gerade nicht verfügbar. Neuer Versuch in einer Minute." : "Chart wird geladen …");
     if (!c) return;
-    var d = c.d.slice(), lastC = d[d.length - 1];
+    var d = c.d.slice();
+    if (bySym[sel].stock && cur === "eur") {           // Aktiencharts kommen in Dollar: zum heutigen Kurs umrechnen
+      if (!eurusd) return;
+      d = d.map(function (e) { return [e[0], e[1] / eurusd, e[2] / eurusd, e[3] / eurusd, e[4] / eurusd]; });
+    }
+    var lastC = d[d.length - 1];
     // laufende Kerze mit dem aktuellen Kurs
     if (q && c.step && q.t < lastC[0] + c.step) d[d.length - 1] = [lastC[0], lastC[1], Math.max(lastC[2], q.p), Math.min(lastC[3], q.p), q.p];
     else if (q && q.t > lastC[0]) d.push([q.t, lastC[4], Math.max(lastC[4], q.p), Math.min(lastC[4], q.p), q.p]);
@@ -233,7 +277,7 @@
     var ticks = Math.max(2, Math.floor(pw / 130));
     for (var j = 0; j < ticks; j++) {
       i = Math.floor((j + 0.5) * n / ticks); var t = new Date(d[i][0]);
-      g.fillText(days === 1 ? clock(d[i][0]) : days === 365 ? two(t.getMonth() + 1) + "/" + t.getFullYear() : t.getDate() + "." + (t.getMonth() + 1) + ".", X(i), H - B / 2);
+      g.fillText(days === 1 ? clock(d[i][0]) : days === 365 && d[n - 1][0] - d[0][0] > 1e10 ? two(t.getMonth() + 1) + "/" + t.getFullYear() : t.getDate() + "." + (t.getMonth() + 1) + ".", X(i), H - B / 2);
     }
     // Kerzen: steigend hohl, fallend gefüllt
     var bw = Math.max(2, Math.min(22, step * 0.66));
@@ -269,18 +313,28 @@
   function mark() {
     [].forEach.call($("cur").children, function (b) { b.className = b.getAttribute("data-c") === cur ? "on" : ""; b.setAttribute("aria-pressed", b.className === "on"); });
     [].forEach.call($("range").children, function (b) { b.className = +b.getAttribute("data-d") === days ? "on" : ""; b.setAttribute("aria-pressed", b.className === "on"); });
+    [].forEach.call($("group").children, function (b) { b.className = b.getAttribute("data-g") === group ? "on" : ""; b.setAttribute("aria-pressed", b.className === "on"); });
     $("candle").className = chartMode ? "on" : ""; $("candle").setAttribute("aria-pressed", chartMode);
   }
   function change() {
-    save("coin", sel); save("cur", cur); save("days", days); save("chart", chartMode);
+    picked[group] = sel; save("group", group); save("coin", picked.krypto); save("aktie", picked.aktien); save("cur", cur); save("days", days); save("chart", chartMode);
     var k = key(); if (!charts[k]) charts[k] = load("c_" + k, null);
     cursor = null; mark(); draw(); draw(); chartSoon();   // zweites Mal: Layout hat sich evtl. geändert
   }
-  COINS.forEach(function (c) {
+  function buildList() {
+   $("coins").textContent = "";
+   COINS.forEach(function (c) {
     c.el = document.createElement("button"); c.el.setAttribute("aria-label", c.name);
     var b = document.createElement("b"); b.textContent = c.kuerzel; c.i = document.createElement("i");
     c.el.appendChild(b); c.el.appendChild(c.i); $("coins").appendChild(c.el);
-    c.el.addEventListener("click", function () { sel = c.kuerzel; change(); });
+    c.el.addEventListener("click", function () { sel = c.id; change(); });
+   });
+   text($("source"), group === "aktien" ? "Daten: Kraken, Token auf Aktien (xStocks)" : "Daten: Kraken und CoinGecko");
+  }
+  $("group").style.display = ALL.aktien.length ? "" : "none";
+  $("group").addEventListener("click", function (e) {
+    var v = e.target.getAttribute("data-g"); if (!v || v === group) return;
+    group = v; useGroup(); buildList(); wsWait = 2000; change(); connect(); poll(); pollStocks();
   });
   $("cur").addEventListener("click", function (e) { var v = e.target.getAttribute("data-c"); if (v) { cur = v; change(); } });
   $("range").addEventListener("click", function (e) { var v = e.target.getAttribute("data-d"); if (v) { days = +v; change(); } });
@@ -296,8 +350,8 @@
   document.addEventListener("visibilitychange", function () { if (!document.hidden) { wsWait = 2000; connect(); poll(); chartSoon(); } });
   window.addEventListener("online", function () { wsWait = 2000; connect(); poll(); });
 
-  change(); connect(); poll();
-  setInterval(poll, 60000);
+  buildList(); change(); connect(); poll(); pollStocks();
+  setInterval(poll, 60000); setInterval(pollStocks, 20000);
   setInterval(function () { if (!document.hidden) needChart(); }, 5000);
   setInterval(function () { draw(); save("prices", prices); }, 30000);
 

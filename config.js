@@ -23,5 +23,25 @@ var KURSTAFEL = {
     { kuerzel: "VET",  name: "VeChain",     coingecko: "vechain",                 kraken: "" },
     { kuerzel: "SUI",  name: "Sui",         coingecko: "sui",                     kraken: "SUI" },
     { kuerzel: "VTHO", name: "VeThor",      coingecko: "vethor-token",            kraken: "" }
+  ],
+  /* Aktien: kraken = Börsenkürzel + kleines x (Token auf die Aktie bei Kraken) */
+  startAktie: "NVDA",
+  aktien: [
+    { kuerzel: "AAPL",  name: "Apple",     kraken: "AAPLx" },
+    { kuerzel: "MSFT",  name: "Microsoft", kraken: "MSFTx" },
+    { kuerzel: "GOOGL", name: "Alphabet",  kraken: "GOOGLx" },
+    { kuerzel: "AMZN",  name: "Amazon",    kraken: "AMZNx" },
+    { kuerzel: "META",  name: "Meta",      kraken: "METAx" },
+    { kuerzel: "NVDA",  name: "Nvidia",    kraken: "NVDAx" },
+    { kuerzel: "TSLA",  name: "Tesla",     kraken: "TSLAx" },
+    { kuerzel: "SPCX",  name: "SpaceX",    kraken: "SPCXx" },
+    { kuerzel: "ANT",   name: "Anthropic", kraken: "ANTx" },
+    { kuerzel: "AMD",   name: "AMD",       kraken: "AMDx" },
+    { kuerzel: "AVGO",  name: "Broadcom",  kraken: "AVGOx" },
+    { kuerzel: "TSM",   name: "TSMC",      kraken: "TSMx" },
+    { kuerzel: "ASML",  name: "ASML",      kraken: "ASMLx" },
+    { kuerzel: "PLTR",  name: "Palantir",  kraken: "PLTRx" },
+    { kuerzel: "NFLX",  name: "Netflix",   kraken: "NFLXx" },
+    { kuerzel: "ORCL",  name: "Oracle",    kraken: "ORCLx" }
   ]
 };

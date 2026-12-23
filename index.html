@@ -30,6 +30,9 @@
   <main>
     <div id="pricebox"><div id="price">…</div></div>
     <div id="sub"><span id="other"></span>
+      <div class="seg" id="group" role="group" aria-label="Kursliste">
+        <button data-g="krypto">Krypto</button><button data-g="aktien">Aktien</button>
+      </div>
       <div class="seg" id="range" role="group" aria-label="Zeitraum">
         <button data-d="1">1 Tag</button><button data-d="7">1 Woche</button><button data-d="30">1 Monat</button><button data-d="365">1 Jahr</button>
       </div>
@@ -37,7 +40,7 @@
     <div id="chartbox"><canvas id="chart"></canvas><p id="msg"></p></div>
   </main>
   <nav id="coins" aria-label="Coins"></nav>
-  <footer><span id="status">Verbinde …</span><span>Daten: Kraken und CoinGecko</span></footer>
+  <footer><span id="status">Verbinde …</span><span id="source"></span></footer>
 </div>
 <script src="config.js"></script>
 <script src="app.js"></script>
