@@ -53,6 +53,7 @@
     ws.onmessage = function (e) {
       wsLast = Date.now();
       var m; try { m = JSON.parse(e.data); } catch (x) { return; }
+      if (m.channel === "ohlc" && m.type === "snapshot" && m.data && ohlcWait) return ohlcWait(m.data);
       if (m.channel !== "ticker" || !m.data) return;
       liveOK = true; wsWait = 2000;
       m.data.forEach(function (d) {
@@ -98,15 +99,55 @@
     }, queue);
   }
   function key() { return sel + "_" + cur + "_" + (chartMode ? days : 1); }
+  /* Charts: zuerst Kraken direkt, dann Kraken über die Live-Verbindung, zuletzt CoinGecko.
+     Kerze = [Zeit, Eröffnung, Hoch, Tief, Schluss]; step = Kerzenlänge in ms (nur Kraken) */
+  var KR = { 1: [30, 48], 7: [240, 42], 30: [240, 180], 365: [10080, 52] };   // [Minuten, Anzahl]
+  var ohlcWait = null;
+  function fromKraken(c, k, dd, ok, bad) {
+    var o = KR[dd], pair = (c.kraken === "BTC" ? "XBT" : c.kraken) + k.toUpperCase();
+    getJSON("https://api.kraken.com/0/public/OHLC?pair=" + pair + "&interval=" + o[0], function (j) {
+      var res = j.result || {}, list = null;
+      for (var n in res) if (n !== "last") list = res[n];
+      if (!list || list.length < 2) return bad();
+      ok(list.slice(-o[1]).map(function (e) { return [e[0] * 1000, +e[1], +e[2], +e[3], +e[4]]; }), o[0] * 60000);
+    }, bad);
+  }
+  function fromSocket(c, k, dd, ok, bad) {
+    if (!ws || ws.readyState !== 1 || ohlcWait) return bad();
+    var o = KR[dd], par = { channel: "ohlc", symbol: [c.kraken + "/" + k.toUpperCase()], interval: o[0] };
+    function done(list) {
+      clearTimeout(tm); ohlcWait = null;
+      try { ws.send(JSON.stringify({ method: "unsubscribe", params: par })); } catch (e) {}
+      if (!list || list.length < o[1] * 0.7) return bad();
+      ok(list.slice(-o[1]), o[0] * 60000);
+    }
+    var tm = setTimeout(done, 6000);
+    ohlcWait = function (data) {
+      if (!data[0] || data[0].symbol !== par.symbol[0] || data[0].interval !== o[0]) return;
+      done(data.map(function (e) { return [Date.parse(e.interval_begin.slice(0, 19) + "Z"), e.open, e.high, e.low, e.close]; }));
+    };
+    ws.send(JSON.stringify({ method: "subscribe", params: par }));
+  }
+  function fromGecko(c, k, dd, ok, bad) {
+    getJSON(REST + "coins/" + c.coingecko + "/ohlc?vs_currency=" + k + "&days=" + dd, function (j) {
+      if (!j || !j.length) return bad();
+      ok(j, 0);
+    }, bad);
+  }
   function needChart() {
     var k = key(), c = charts[k] || (charts[k] = load("c_" + k, null));
     if (busy[k] || (c && Date.now() - c.t < 300000) || Date.now() - (failed[k] || 0) < 60000) return;
     busy[k] = true;
-    getJSON(REST + "coins/" + bySym[sel].coingecko + "/ohlc?vs_currency=" + cur + "&days=" + (chartMode ? days : 1), function (j) {
-      busy[k] = false;
-      if (!j || !j.length) { failed[k] = Date.now(); return queue(); }
-      charts[k] = { t: Date.now(), d: j }; save("c_" + k, charts[k]); delete failed[k]; queue();
-    }, function () { busy[k] = false; failed[k] = Date.now(); queue(); });
+    var coin = bySym[sel], cc = cur, dd = chartMode ? days : 1;
+    var way = coin.kraken ? [fromKraken, fromSocket, fromGecko] : [fromGecko];
+    (function next() {
+      var f = way.shift();
+      if (!f) { busy[k] = false; failed[k] = Date.now(); return queue(); }
+      f(coin, cc, dd, function (list, step) {
+        busy[k] = false; delete failed[k];
+        charts[k] = { t: Date.now(), d: list, step: step }; save("c_" + k, charts[k]); queue();
+      }, next);
+    })();
   }
   var chartTimer;
   function chartSoon() { clearTimeout(chartTimer); chartTimer = setTimeout(needChart, 350); }
@@ -156,7 +197,8 @@
     if (!c) return;
     var d = c.d.slice(), lastC = d[d.length - 1];
     // laufende Kerze mit dem aktuellen Kurs
-    if (q && q.t > lastC[0]) d.push([q.t, lastC[4], Math.max(lastC[4], q.p), Math.min(lastC[4], q.p), q.p]);
+    if (q && c.step && q.t < lastC[0] + c.step) d[d.length - 1] = [lastC[0], lastC[1], Math.max(lastC[2], q.p), Math.min(lastC[3], q.p), q.p];
+    else if (q && q.t > lastC[0]) d.push([q.t, lastC[4], Math.max(lastC[4], q.p), Math.min(lastC[4], q.p), q.p]);
     var lo = Infinity, hi = -Infinity, n = d.length, i;
     for (i = 0; i < n; i++) { lo = Math.min(lo, d[i][3]); hi = Math.max(hi, d[i][2]); }
     if (hi === lo) { hi *= 1.001; lo *= 0.999; }
@@ -256,7 +298,8 @@
 
   change(); connect(); poll();
   setInterval(poll, 60000);
-  setInterval(function () { if (!document.hidden) needChart(); draw(); save("prices", prices); }, 30000);
+  setInterval(function () { if (!document.hidden) needChart(); }, 5000);
+  setInterval(function () { draw(); save("prices", prices); }, 30000);
 
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js")["catch"](function () {});
 })();
